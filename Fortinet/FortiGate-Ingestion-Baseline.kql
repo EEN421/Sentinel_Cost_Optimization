@@ -1,0 +1,27 @@
+// Read-only. Run in Logs with a time picker covering the entire UTC window.
+let EndUtc = startofday(now());
+let StartUtc = EndUtc - 7d;
+// Extend this exact-match pair only after checking your workspace's headers.
+let CefVendor = "Fortinet";
+let CefProduct = "FortiGate";
+CommonSecurityLog
+| where TimeGenerated >= StartUtc and TimeGenerated < EndUtc
+| where DeviceVendor =~ CefVendor and DeviceProduct =~ CefProduct
+| extend Device = coalesce(DeviceExternalID, DeviceName, DeviceAddress, Computer, "(unknown device)"),
+         DeviceAttribution = case(
+             isnotempty(DeviceExternalID), "DeviceExternalID",
+             isnotempty(DeviceName), "DeviceName",
+             isnotempty(DeviceAddress), "DeviceAddress",
+             isnotempty(Computer), "Computer (unverified syslog host)",
+             "Unknown"),
+         Category = coalesce(DeviceEventCategory, "(unknown category)"),
+         Action = coalesce(DeviceAction, "(unknown action)"),
+         Billable = _IsBillable =~ "true"
+| summarize Rows = count(),
+            BillableRows = countif(Billable),
+            UnknownBillingRows = countif(_IsBillable !in~ ("true", "false")),
+            BillableRowsMissingSize = countif(Billable and isnull(_BilledSize)),
+            BillableBytes = sumif(_BilledSize, Billable)
+    by DayUtc = bin(TimeGenerated, 1d), Device, DeviceAttribution, Category, Action
+| extend BillableGB = BillableBytes / 1000000000.0
+| order by DayUtc desc, BillableBytes desc, Device asc
